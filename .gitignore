@@ -1,0 +1,7 @@
+/wlan.ini
+**/build/
+
+/.cflags
+/.cflags.prev
+
+/consteval_header.h
