@@ -7,18 +7,15 @@
 #include <stdbool.h>
 
 #define SERVER       "server"
-#define THERMOCOUPLE "thermocouple"
 #define BASIC        "basic"
 
 #define \
-LOG_MSG_BUFFER_SIZE (sizeof(SERVER) + sizeof(THERMOCOUPLE) \
-                    + sizeof(BASIC)  + sizeof("\r\n"))
+LOG_MSG_BUFFER_SIZE (sizeof(SERVER) + sizeof(BASIC) + sizeof("\r\n"))
 
 enum
 log_kind {
   LOG_KIND_SERVER       = 1 << 0,
-  LOG_KIND_THERMOCOUPLE = 1 << 1,
-  LOG_KIND_BASIC        = 1 << 2
+  LOG_KIND_BASIC        = 1 << 1,
 };
 
 typedef struct {

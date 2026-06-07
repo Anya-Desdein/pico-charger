@@ -16,7 +16,8 @@ typedef struct {
   absolute_time_t update_deadline;
   tcp_context_t   tcp;
   stdio_context_t stdio;
-
+  uint8_t         log_bits;
+  bool            fire;
 } furnace_context_t;
 
 

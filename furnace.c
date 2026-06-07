@@ -6,20 +6,12 @@
 #include "pico/cyw43_arch.h"
 #include "pico/stdlib.h"
 
-#include "hardware/spi.h"
-
 #include "lwip/pbuf.h"
 #include "lwip/tcp.h"
 
-#include "spi_config.h"
 #include "logger.h"
 
-#if CONFIG_FLASH
-  #include "flash_io.h"
-#endif
-
 #include "common.h"
-#include CONSTEVAL_HEADER
 
 #define TCP_PORT        4242
 #define DEBUG_printf    printf
@@ -27,12 +19,8 @@
 
 /* GPIO for enabling and disabling heating of the furnace. */
 #define FURNACE_FIRE_PIN CONFIG_FURNACE_FIRE_PIN
-#define FURNACE_FIRE_PWM_SLICE pwm_gpio_to_slice_num(FURNACE_FIRE_PIN)
-#define FURNACE_FIRE_PWM_CHANNEL pwm_gpio_to_channel(FURNACE_FIRE_PIN)
 
 #include "target.h"
-
-#include "pwm.c"
 
 int
 max318xx_init(void);
@@ -95,20 +83,6 @@ tcp_server_recv_(furnace_context_t *ctx, struct tcp_pcb* tpcb, struct pbuf* p)
   tcp_recved(tpcb, p->tot_len);
 }
 
-static int
-set_max_pwm_safe(furnace_context_t *ctx, int new_max_pwm)
-{
-    if (new_max_pwm > MAX_PWM)
-      return 1;
-
-    if (ctx->pwm_level > new_max_pwm)
-      ctx->pwm_level = new_max_pwm;
-
-    ctx->ceiling_pwm = new_max_pwm;
-
-    return 0;
-}
-
 static void
 command_handler(furnace_context_t* ctx, uint8_t* buffer, void (*feedback)(const char*, const size_t))
 {
@@ -119,71 +93,23 @@ command_handler(furnace_context_t* ctx, uint8_t* buffer, void (*feedback)(const 
 
   if (memcmp(buffer, "reboot", 6) == 0) {
     reset_usb_boot(0,0);
-  } else if (sscanf(buffer, "max_pwm %u", &arg) == 1) {
-    const int res = set_max_pwm_safe(ctx, arg);
-    if (res == 1) {
-      const char msg[] = "pwm argument too big!\r\n";
-      const size_t msg_len = sizeof(msg)-1;
-      feedback(msg, msg_len);
-    }
-  } else if (strncmp(buffer, "max_pwm\n", 8) == 0) {
-      char msg[MAX_PWM_FMT_SIZE];
-      const size_t msg_len = snprintf(msg, sizeof(msg), MAX_PWM_STATUS_FMT, ctx->ceiling_pwm);
-      feedback(msg, msg_len);
-  } else if (strncmp(buffer, "pwm\n", 4) == 0) {
+  } else if (strncmp(buffer, "fire\n", 4) == 0) {
       char msg[16];
-      const size_t msg_len = snprintf(msg, sizeof(msg), "pwm = %d\r\n", ctx->pwm_level);
+      const size_t msg_len = snprintf(msg, sizeof(msg), "fire = %d\r\n", (int)ctx->fire);
       feedback(msg, msg_len);
-  } else if (sscanf(buffer, "pwm %u", &arg) == 1) {
-    const int res= set_pwm_safe(FURNACE_FIRE_PIN, ctx, arg);
-    if (res == 0){
-#if CONFIG_AUTO == CONFIG_AUTO_PILOT || CONFIG_AUTO == CONFIG_AUTO_MAPPER
-      ctx->pilot.is_enabled = 0;
-#endif
-    } else if ( res == 1){
-      const char msg[] = "pwm argument too big!\r\n";
-      const size_t msg_len = sizeof(msg)-1;
-      feedback(msg, msg_len);
-    } else if ( res == -1){
-      const char msg[] = "set_pwm_safe: unexpected pin argument!\r\n";
-      const size_t msg_len = sizeof(msg)-1;
-      feedback(msg, msg_len);
+  } else if (sscanf(buffer, "fire %u", &arg) == 1) {
+    if (ctx->fire == 1 || ctx->fire == 0){
+      ctx->fire = arg;
+      gpio_put(FURNACE_FIRE_PIN, ctx->fire);
     } else {
-      const char msg[] = "set_pwm_safe: unexpected return value!\r\n";
+      const char msg[] = "fire argument invalid!\r\n";
       const size_t msg_len = sizeof(msg)-1;
       feedback(msg, msg_len);
-    }
+   }
   }
-#if CONFIG_AUTO == CONFIG_AUTO_PILOT
-  else if (strncmp(buffer, "auto\n", 5) == 0) {
-      char msg[16];
-      const size_t msg_len = snprintf(msg, sizeof(msg), "auto = %d\r\n", ctx->pilot.is_enabled);
-      feedback(msg, msg_len);
-  } else if (sscanf(buffer, "auto %u", &arg) == 1) {
-    if (arg > 1) {
-      const char msg[] = "auto argument needs to be 0 or 1\r\n";
-      const size_t msg_len = sizeof(msg)-1;
-      feedback(msg, msg_len);
-    } else {
-      ctx->pilot.is_enabled = arg;
-    }
-  } else if (sscanf(buffer, "temp %u", &arg) == 1) {
-    if (arg > MAX_TEMP) {
-      const char msg[] = "temp argument too big!\r\n";
-      const size_t msg_len = sizeof(msg)-1;
-      feedback(msg, msg_len);
-    } else {
-      ctx->pilot.des_temp = arg;
-    }
-  } else if (strncmp(buffer, "temp\n", 5) == 0) {
-    char msg[16];
-    const size_t msg_len = snprintf(msg, sizeof(msg), "temp = %d\r\n", ctx->pilot.des_temp);
-    feedback(msg, msg_len);
-  }
-#endif
   else if (sscanf(buffer, "log %" STR(BUF_SIZE) "s %u", &str_arg, &arg) == 2) {
     if(arg >= 2) {
-      const char msg[] = "log value too big!\r\n";
+      const char msg[] = "log value invalid!\r\n";
       const size_t msg_len = sizeof(msg)-1;
       feedback(msg, msg_len);
     } else {
@@ -195,32 +121,13 @@ command_handler(furnace_context_t* ctx, uint8_t* buffer, void (*feedback)(const 
     feedback(msg, msg_len);
   } else if(memcmp(buffer, "help\n", 5) == 0) {
 
-    const char msg[] = "help              \t\t shows this message\n"
+    const char msg[] = "help               \t\t shows this message\n"
                         "reboot            \t\t reboot device\n"
-                        "pwm <0;50>        \t\t sets pwm\n"
-                        "pwm               \t\t prints current pwm level\n"
-                        "max_pwm <0;50>    \t\t sets max pwm level.\n"
-                        "                  \t\t\t Device will never exceed this pwm value\n"
-#if CONFIG_THERMO && CONFIG_AUTO == CONFIG_AUTO_PILOT
-                        "temp <0;" STR(MAX_TEMP) ">     \t\t sets wanted temperature\n"
-                        "temp              \t\t shows current wanted temperature\n"
-                        "auto <0;1>        \t\t sets automatic pwm control, it is\n"
-                        "                  \t\t reaching temperature set by 'temp' command\n"
-                        "                  \t\t\t 0 - off\n"
-                        "                  \t\t\t 1 - on\n"
-                        "auto              \t\t shows current auto status\n"
-#endif
-#if CONFIG_AUTO == CONFIG_AUTO_MAPPER
-                        "map <0;1>         \t\t sets automatic pwm mapping, it is\n"
-                        "                  \t\t checking max temperature on every pwm\n"
-                        "                  \t\t\t 0 - off\n"
-                        "                  \t\t\t 1 - on\n"
-                        "map               \t\t shows current map status\n"
-#endif
+                        "fire [0,1]        \t\t sets fire pin\n"
+                        "fire              \t\t prints current fire status\n"
                         "log <option> <0;1>\t\t sets output level on stdio\n"
                         "                  \t\t\t options:\n"
                         "                  \t\t\t\t server,\n"
-                        "                  \t\t\t\t thermocouple,\n"
                         "                  \t\t\t\t basic\n"
                         "                  \t\t\t 0 - off\n"
                         "                  \t\t\t 1 - on\n"
@@ -228,29 +135,8 @@ command_handler(furnace_context_t* ctx, uint8_t* buffer, void (*feedback)(const 
     const size_t msg_len = sizeof(msg)-1;
     feedback(msg, msg_len);
   }
-#if CONFIG_AUTO == CONFIG_AUTO_MAPPER
-  else if(sscanf(buffer, "map %u", &arg) == 1) {
-    if(arg > 1){
-      const char msg[] = "map argument needs to be 0 or 1\r\n";
-      const size_t msg_len = sizeof(msg)-1;
-      feedback(msg, msg_len);
-    } else {
-      if(ctx->cur_temp >= 40){
-        const char msg[] = "map can be started only at temperatures lower than 40\r\n";
-        const size_t msg_len = sizeof(msg)-1;
-        feedback(msg, msg_len);
-      } else {
-        ctx->pwm_level = 0;
-        ctx->pilot.is_enabled = false;
-        ctx->mapper.is_enabled = arg;
-      }
-    }
-  } else if(strncmp(buffer, "map\n", 4) == 0) {
-      char msg[16];
-      const size_t msg_len = snprintf(msg, sizeof(msg), "map = %d\r\n", ctx->mapper.is_enabled);
-      feedback(msg, msg_len);
-  }
-#endif
+}
+
 static void
 tcp_command_handler(furnace_context_t* ctx, struct tcp_pcb* tpcb)
 {
@@ -359,42 +245,9 @@ tcp_server_open(void* ctx_)
   return true;
 }
 
-static int
-format_status(char* buffer, furnace_context_t* ctx)
-{
-#if CONFIG_AUTO == CONFIG_AUTO_NONE
-  return snprintf(
-      buffer,
-      FORMAT_STATUS_AUTO_NONE_SIZE,
-      FORMAT_STATUS_AUTO_NONE,
-      ctx->cur_temp,
-      ctx->pwm_level,
-      MAX_PWM
-      );
-#else
-    return snprintf(
-      buffer,
-      FORMAT_STATUS_AUTO_PILOT_SIZE,
-      FORMAT_STATUS_FMT,
-      ctx->cur_temp,
-      ctx->pilot.des_temp,
-      ctx->pwm_level,
-      ctx->ceiling_pwm,
-      MAX_PWM,
-      ctx->pilot.is_enabled
-    );
-#endif
-}
-
 static void
 do_tcp_work(furnace_context_t *ctx, bool deadline_met)
 {
-#if CONFIG_AUTO == CONFIG_AUTO_NONE
-  char temperature_str[FORMAT_STATUS_AUTO_NONE_SIZE];
-#else
-  char temperature_str[FORMAT_STATUS_AUTO_PILOT_SIZE];
-#endif
-
   cyw43_arch_poll();
 
   // If disconnected, reset and setup listening
@@ -404,48 +257,6 @@ do_tcp_work(furnace_context_t *ctx, bool deadline_met)
       tcp_server_close(ctx);
     }
   }
-
-  if (ctx->tcp.client_pcb && deadline_met) {
-    const int temperature_str_len = format_status(temperature_str, ctx);
-
-    tcp_server_send_data(
-      ctx,
-      ctx->tcp.client_pcb,
-      (uint8_t*)temperature_str,
-      temperature_str_len
-    );
-  }
-
-}
-
-static inline int
-sgn(int val_1, int val_2)
-{
-  if(val_1 > val_2)
-    return -1;
-  return 1;
-}
-
-static inline uint8_t
-clamp_u8(int min, int max, int val)
-{
-  uint8_t value = (uint8_t)val;
-
-  if(val < min)
-    value = min;
-
-  if(val > max)
-    value = max;
-
-  return value;
-}
-
-static void
-init_furnace(furnace_context_t *ctx)
-{
-  memset(ctx, 0, sizeof(*ctx));
-
-  ctx->ceiling_pwm = MAX_PWM;
 }
 
 static void
@@ -478,14 +289,6 @@ stdio_command_handler(furnace_context_t* ctx)
 static void
 do_stdio_work(furnace_context_t* ctx, bool deadline_met)
 {
-  if(deadline_met)
-  {
-    char buffer[FORMAT_STATUS_AUTO_PILOT_SIZE];
-
-    format_status(buffer, ctx);
-    log_stdout_basic(ctx->log_bits, buffer);
-  }
-
   while(1) {
     uint8_t c = getchar_timeout_us(0);
 
@@ -512,6 +315,14 @@ do_stdio_work(furnace_context_t* ctx, bool deadline_met)
   }
 }
 
+static void
+init_gpio(void)
+{
+  gpio_init(FURNACE_FIRE_PIN);
+  gpio_set_dir(FURNACE_FIRE_PIN, GPIO_OUT);
+  gpio_put(FURNACE_FIRE_PIN, 0);
+}
+
 static int
 main_work_loop(void)
 {
@@ -523,8 +334,9 @@ main_work_loop(void)
     return 1;
   }
 
-  init_pwm();
-  init_furnace(ctx);
+  memset(ctx, 0, sizeof(*ctx));
+
+  init_gpio();
 
   init_stdio(ctx);
 
@@ -579,7 +391,7 @@ main(void)
   }
 
   cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 0);
-  cyw43_arch_enable_sta_mode()
+  cyw43_arch_enable_sta_mode();
 
   while(1) {
     int ret = main_();

@@ -11,8 +11,6 @@ option(FLASH "Enable saving user config to flash memory" ON)
 
 set(SOURCES
     furnace.c
-    spi.c
-    max318xx.c
     logger.c
     )
 
@@ -21,11 +19,6 @@ set(DEFINES
      WIFI_PASSWORD=\"${WIFI_PASSWORD}\"
      CYW43_HOST_NAME=\"${CONFIG_HOSTNAME}\"
     )
-
-if(FLASH)
-  list(APPEND SOURCES flash_io.c)
-  list(APPEND DEFINES CONFIG_FLASH=1)
-endif()
 
 pico_sdk_init()
 
