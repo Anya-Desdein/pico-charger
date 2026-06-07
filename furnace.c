@@ -12,9 +12,6 @@
 #include "lwip/tcp.h"
 
 #include "spi_config.h"
-#if CONFIG_THERMO
-  #include "max318xx.h"
-#endif
 #include "logger.h"
 
 #if CONFIG_FLASH
@@ -33,22 +30,9 @@
 #define FURNACE_FIRE_PWM_SLICE pwm_gpio_to_slice_num(FURNACE_FIRE_PIN)
 #define FURNACE_FIRE_PWM_CHANNEL pwm_gpio_to_channel(FURNACE_FIRE_PIN)
 
-#if CONFIG_SHUTTER
-  #include "shutter.c"
-#endif
-
 #include "target.h"
 
-#if CONFIG_WATER
-  #define WATER_PIN 9
-  #define WATER_PIN_SLICE pwm_gpio_to_slice_num(WATER_PIN)
-#endif
-
 #include "pwm.c"
-
-#if CONFIG_MAGNETRON
-  #include "magnetron.c"
-#endif
 
 int
 max318xx_init(void);
@@ -111,34 +95,6 @@ tcp_server_recv_(furnace_context_t *ctx, struct tcp_pcb* tpcb, struct pbuf* p)
   tcp_recved(tpcb, p->tot_len);
 }
 
-#if CONFIG_WATER
-static void
-handle_command_water(furnace_context_t* ctx, void (*feedback)(const char *, const size_t), unsigned arg) {
-    const int res = set_pwm_safe(WATER_PIN, ctx, arg);
-
-    if(res == 0)
-      return;
-
-    if (res  == 1){
-      const char msg[] = "water pwm argument too big!\r\n";
-      const size_t msg_len = sizeof(msg)-1;
-      feedback(msg, msg_len);
-      return;
-    }
-
-    if(res == -1){
-      const char msg[] = "set_pwm_safe: unexpected pin argument!\r\n";
-      const size_t msg_len = sizeof(msg)-1;
-      feedback(msg, msg_len);
-      return;
-    }
-
-    const char msg[] = "set_pwm_safe: unexpected return value!\r\n";
-    const size_t msg_len = sizeof(msg)-1;
-    feedback(msg, msg_len);
-}
-#endif
-
 static int
 set_max_pwm_safe(furnace_context_t *ctx, int new_max_pwm)
 {
@@ -152,14 +108,6 @@ set_max_pwm_safe(furnace_context_t *ctx, int new_max_pwm)
 
     return 0;
 }
-
-#if CONFIG_STIRRER
-static void
-set_stirrer(bool opt)
-{
-  gpio_put(STIRRER_PIN, opt);
-}
-#endif
 
 static void
 command_handler(furnace_context_t* ctx, uint8_t* buffer, void (*feedback)(const char*, const size_t))
@@ -262,24 +210,12 @@ command_handler(furnace_context_t* ctx, uint8_t* buffer, void (*feedback)(const 
                         "                  \t\t\t 1 - on\n"
                         "auto              \t\t shows current auto status\n"
 #endif
-#if CONFIG_MAGNETRON
-                        "pulse <0:127>     \t\t starts pulses of magnetron\n"
-#endif
-#if CONFIG_WATER
-                        "water <0:10>      \t\t sets pwm duty of water channel\n"
-                        "water             \t\t shows current water pwm\n"
-#endif
 #if CONFIG_AUTO == CONFIG_AUTO_MAPPER
                         "map <0;1>         \t\t sets automatic pwm mapping, it is\n"
                         "                  \t\t checking max temperature on every pwm\n"
                         "                  \t\t\t 0 - off\n"
                         "                  \t\t\t 1 - on\n"
                         "map               \t\t shows current map status\n"
-#endif
-#if CONFIG_STIRRER
-                        "stir <0;1>        \t\t turns on the stirring cap for beaker\n"
-                        "                  \t\t\t 0 - off\n"
-                        "                  \t\t\t 1 - on\n"
 #endif
                         "log <option> <0;1>\t\t sets output level on stdio\n"
                         "                  \t\t\t options:\n"
@@ -292,38 +228,6 @@ command_handler(furnace_context_t* ctx, uint8_t* buffer, void (*feedback)(const 
     const size_t msg_len = sizeof(msg)-1;
     feedback(msg, msg_len);
   }
-#if CONFIG_WATER
-  else if(sscanf(buffer, "water %u", &arg) == 1) {
-    handle_command_water(ctx, feedback, arg);
-  } else if(memcmp(buffer, "water\n", 6) == 0){
-    char msg[16];
-    const size_t msg_len = snprintf(msg, sizeof(msg), "water = %d\r\n", ctx->pwm_water);
-    feedback(msg, msg_len);
-  }
-#endif
-#if CONFIG_SHUTTER
-  else if(sscanf(buffer, "shutter %u", &arg) == 1){
-    if(arg > MAX_SHUTTER_MS){
-      const char msg[] = "time argument too big !!!\r\n";
-      const size_t msg_len = sizeof(msg)-1;
-      feedback(msg, msg_len);
-    } else if(ctx->shutter.time_ms == 0){
-      ctx->shutter.time_ms = arg;
-    } else{
-      const char msg[] = "shutter already in work \n";
-      const size_t msg_len = sizeof(msg)-1;
-      feedback(msg, msg_len);
-    }
-  } else if(sscanf(buffer, "shutter %s", str_arg) == 1) {
-    if(strncmp(str_arg, "on", 2) == 0){
-      ctx->shutter.time_ms = 1;
-      ctx->shutter.intern_state = SHUTTER_ON_OPTION;
-    }else if((strncmp(str_arg, "off", 3) == 0)){
-      ctx->shutter.time_ms = 1;
-      ctx->shutter.intern_state = SHUTTER_OFF_OPTION;
-    }
-  }
-#endif
 #if CONFIG_AUTO == CONFIG_AUTO_MAPPER
   else if(sscanf(buffer, "map %u", &arg) == 1) {
     if(arg > 1){
@@ -347,19 +251,6 @@ command_handler(furnace_context_t* ctx, uint8_t* buffer, void (*feedback)(const 
       feedback(msg, msg_len);
   }
 #endif
-#if CONFIG_STIRRER
-  else if(sscanf(buffer, "stir %u", &arg) == 1){
-    if(arg > 1){
-      const char msg[] = "stir argument needs to be 0 or 1\r\n";
-      const size_t msg_len = sizeof(msg)-1;
-      feedback(msg, msg_len);
-    } else {
-      set_stirrer((bool) arg);
-    }
-  }
-#endif
-}
-
 static void
 tcp_command_handler(furnace_context_t* ctx, struct tcp_pcb* tpcb)
 {
@@ -495,22 +386,6 @@ format_status(char* buffer, furnace_context_t* ctx)
 #endif
 }
 
-#if CONFIG_AUTO == CONFIG_AUTO_MAPPER
-
-static int
-format_mapper(char *buffer, furnace_context_t *ctx)
-{
-    return snprintf(
-      buffer,
-      MAPPER_STATUS_SIZE,
-      MAPPER_STATUS_FMT,
-      ctx->pwm_level,
-      ctx->mapper.max_pwm_temp
-    );
-}
-
-#endif
-
 static void
 do_tcp_work(furnace_context_t *ctx, bool deadline_met)
 {
@@ -572,55 +447,6 @@ init_furnace(furnace_context_t *ctx)
 
   ctx->ceiling_pwm = MAX_PWM;
 }
-
-#if CONFIG_AUTO == CONFIG_AUTO_PILOT || CONFIG_AUTO == CONFIG_AUTO_MAPPER
-static void
-do_pilot_work(furnace_context_t *ctx)
-{
-  if (!ctx->pilot.is_enabled)
-    return;
-
-  const bool deadline_met = get_absolute_time() > ctx->pilot.pilot_deadline;
-
-  if (!deadline_met)
-    return;
-
-  const int min_increase_rate = 1;
-  const int diff = ctx->cur_temp - ctx->pilot.last_temp;
-  const int sign = sgn(ctx->cur_temp, ctx->pilot.des_temp);
-  unsigned pwm = ctx->pwm_level;
-
-  ctx->pilot.last_temp = ctx->cur_temp;
-  ctx->pilot.pilot_deadline = make_timeout_time_ms(CONFIG_FURNACE_DEADLINE_MS);
-
-  /*
-   * If going in the wrong direction
-   * or going in the good direction,
-   * but slowly - nudge the PWM.
-   */
-  if(sign*diff <= min_increase_rate)
-    pwm += sign;
-
-  set_pwm_safe(FURNACE_FIRE_PIN, ctx, pwm);
-}
-
-static void
-init_pilot(furnace_context_t *ctx)
-{
-  ctx->pilot.des_temp = 0;
-  ctx->pilot.last_temp = 0;
-  ctx->pilot.is_enabled = false;
-}
-#endif
-
-#if CONFIG_STIRRER
-static void
-init_stirrer(void)
-{
-  gpio_init(STIRRER_PIN);
-  gpio_set_dir(STIRRER_PIN, GPIO_OUT);
-}
-#endif
 
 static void
 init_stdio(furnace_context_t* ctx)
@@ -686,95 +512,6 @@ do_stdio_work(furnace_context_t* ctx, bool deadline_met)
   }
 }
 
-#if CONFIG_AUTO == CONFIG_AUTO_MAPPER
-
-static void
-mapper_deadline__(furnace_context_t *ctx)
-{
-  if(ctx->cur_temp > ctx->mapper.max_pwm_temp){
-    ctx->mapper.max_pwm_temp = ctx->cur_temp;
-    return;
-  }
-
-  char buffer[MAPPER_STATUS_SIZE];
-
-  const int size = format_mapper(buffer, ctx);
-  tcp_server_send_data(
-    ctx,
-    ctx->tcp.client_pcb,
-    (uint8_t*)buffer,
-    size
-  );
-
-  const unsigned pwm = ctx->pwm_level + 1;
-
-  const int res = set_pwm_safe(FURNACE_FIRE_PIN, ctx, pwm);
-
-  if( res == -1 ) {
-    const char msg[] = "set_pwm_safe: unexpected pin argument!\r\n";
-    const size_t msg_len = sizeof(msg)-1;
-    tcp_server_send_data(
-      ctx,
-      ctx->tcp.client_pcb,
-      (uint8_t*)buffer,
-      size
-    );
-  } else if ( res == 1 ) {
-    const char msg[] = "pwm_level has reached MAX_PWM, enabling auto and steering temp towards FALLBACK_TEMP!\r\n";
-    const size_t msg_len = sizeof(msg)-1;
-    tcp_server_send_data(
-      ctx,
-      ctx->tcp.client_pcb,
-      (uint8_t*)buffer,
-      size
-    );
-
-    ctx->mapper.is_enabled = false;
-    ctx->pilot.is_enabled = true;
-    ctx->pilot.des_temp = FALLBACK_TEMP;
-  }
-}
-
-static void
-mapper_deadline_(furnace_context_t *ctx)
-{
-  mapper_deadline__(ctx);
-  ctx->mapper.deadline = make_timeout_time_ms(PWM_MAPPER_MINUTES * 60 * 1000);
-}
-
-static void
-mapper_maxtemp_reached_(furnace_context_t *ctx)
-{
-  const char msg[] = "cur_temp has reached MAX_TEMP, enabling auto and steering temp towards FALLBACK_TEMP!\r\n";
-  const size_t msg_len = sizeof(msg)-1;
-  tcp_server_send_data(
-    ctx,
-    ctx->tcp.client_pcb,
-    (uint8_t*)msg,
-    msg_len
-  );
-
-  ctx->mapper.is_enabled = false;
-  ctx->pilot.is_enabled = true;
-  ctx->pilot.des_temp = FALLBACK_TEMP;
-}
-
-static void
-do_mapper_work(furnace_context_t *ctx)
-{
-  if(!ctx->mapper.is_enabled)
-    return;
-
-  if(ctx->cur_temp >= MAX_TEMP)
-    return mapper_maxtemp_reached_(ctx);
-
-  const bool deadline_met = get_absolute_time() > ctx->mapper.deadline;
-  if (deadline_met)
-    return mapper_deadline_(ctx);
-}
-
-#endif
-
 static int
 main_work_loop(void)
 {
@@ -788,14 +525,8 @@ main_work_loop(void)
 
   init_pwm();
   init_furnace(ctx);
-#if CONFIG_AUTO == CONFIG_AUTO_MAPPER || CONFIG_AUTO == CONFIG_AUTO_PILOT
-  init_pilot(ctx);
-#endif
-  init_stdio(ctx);
 
-#if CONFIG_FLASH
-  init_flash(ctx);
-#endif
+  init_stdio(ctx);
 
   cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 1);
 
@@ -805,16 +536,6 @@ main_work_loop(void)
 
     do_tcp_work(ctx, deadline_met);
     do_stdio_work(ctx, deadline_met);
-#if CONFIG_AUTO == CONFIG_AUTO_PILOT || CONFIG_AUTO == CONFIG_AUTO_MAPPER
-    do_pilot_work(ctx);
-#endif
-#if CONFIG_AUTO == CONFIG_AUTO_MAPPER
-    do_mapper_work(ctx);
-#endif
-
-#if CONFIG_FLASH
-    do_flash_work(ctx);
-#endif
 
     if (deadline_met)
       ctx->update_deadline = make_timeout_time_ms(1000);
@@ -858,7 +579,7 @@ main(void)
   }
 
   cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 0);
-  cyw43_arch_enable_sta_mode();
+  cyw43_arch_enable_sta_mode()
 
   while(1) {
     int ret = main_();
