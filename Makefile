@@ -4,10 +4,10 @@ GREEN := $(ESC)[0;32m
 PURPLE := $(ESC)[0;35m
 ZERO := $(ESC)[0;0m
 
-CONFIG_HOSTNAME   := "pico_furnace"
+CONFIG_HOSTNAME   := "pico_charger"
 CONFIG_FURNACE_FIRE_PIN := 21
 
-TMP_CONFIG_FILE = /tmp/pico_furnace_config
+TMP_CONFIG_FILE = /tmp/pico_charger_config
 
 ifneq ($(wildcard .config),)
 include .config

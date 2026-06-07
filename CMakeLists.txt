@@ -10,7 +10,7 @@ set(CMAKE_CXX_STANDARD 17)
 option(FLASH "Enable saving user config to flash memory" ON)
 
 set(SOURCES
-    furnace.c
+    charger.c
     logger.c
     )
 
