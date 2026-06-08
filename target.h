@@ -13,11 +13,19 @@ typedef struct {
 } stdio_context_t;
 
 typedef struct {
-  absolute_time_t update_deadline;
-  tcp_context_t   tcp;
-  stdio_context_t stdio;
-  uint8_t         log_bits;
-  bool            fire;
+  struct tcp_pcb* backend_pcb;
+  char            backend_buf[128];
+  uint16_t        backend_len;
+  bool            backend_busy;
+} backend_context_t;
+
+typedef struct {
+  absolute_time_t   update_deadline;
+  tcp_context_t     tcp;
+  stdio_context_t   stdio;
+  backend_context_t backend;
+  uint8_t           log_bits;
+  bool              fire;
 } furnace_context_t;
 
 

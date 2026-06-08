@@ -5,3 +5,4 @@
 /.cflags.prev
 
 /consteval_header.h
+server/.venv/
